@@ -1,0 +1,350 @@
+openapi: 3.1.0
+info:
+  title: settle
+  version: "1.0"
+  description: |
+    A double-entry ledger for marketplaces.
+
+    **Amounts** are integers in the minor unit of their currency: `15000`
+    with `USD` is 150.00 dollars.
+
+    **Writes are idempotent.** Every request that moves money carries an
+    `Idempotency-Key` header. Sending the same request again with the same
+    key returns the transfer recorded the first time, with status `200` and
+    `Idempotent-Replayed: true`, instead of moving the money twice. Reusing a
+    key for a different request is refused with `409`.
+
+    **Errors** are RFC 9457 problem documents. Branch on `code`; `title` and
+    `detail` are for people.
+servers:
+  - url: /
+security:
+  - apiKey: []
+tags:
+  - name: Accounts
+  - name: Transfers
+paths:
+  /v1/accounts:
+    post:
+      tags: [Accounts]
+      summary: Open an account
+      operationId: createAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAccount" }
+            example: { name: "Seller: Casa Lumen", kind: customer, currency: USD }
+      responses:
+        "201":
+          description: The account, with a zero balance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [Accounts]
+      summary: List accounts
+      description: Oldest first.
+      operationId: listAccounts
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Account" }
+                  next_cursor: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/accounts/{id}:
+    get:
+      tags: [Accounts]
+      summary: Read an account and its balance
+      operationId: getAccount
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/accounts/{id}/entries:
+    get:
+      tags: [Accounts]
+      summary: Read an account statement
+      description: |
+        Newest first. Each entry carries the balance of the account right
+        after it was applied, so a statement can be audited line by line.
+      operationId: listEntries
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: One page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Entry" }
+                  next_cursor: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/transfers:
+    post:
+      tags: [Transfers]
+      summary: Move money between two accounts
+      operationId: createTransfer
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTransfer" }
+      responses:
+        "201": { $ref: "#/components/responses/Posted" }
+        "200": { $ref: "#/components/responses/Replayed" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/settlements:
+    post:
+      tags: [Transfers]
+      summary: Pay one amount out to several accounts
+      description: |
+        Debits the source once and credits each split its share by weight.
+        The shares always add up to the amount: when the division leaves a
+        remainder, the leftover minor units go to the first splits, one each.
+      operationId: createSettlement
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSettlement" }
+      responses:
+        "201": { $ref: "#/components/responses/Posted" }
+        "200": { $ref: "#/components/responses/Replayed" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/transfers/{id}:
+    get:
+      tags: [Transfers]
+      summary: Read a transfer and its entries
+      operationId: getTransfer
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+      responses:
+        "200":
+          description: The transfer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/transfers/{id}/reversal:
+    post:
+      tags: [Transfers]
+      summary: Reverse a transfer
+      description: |
+        Records the mirror image of the transfer. The original is never
+        edited. A transfer can be reversed once, a reversal cannot be
+        reversed, and the reversal is refused if an account no longer holds
+        the money it would have to give back.
+      operationId: reverseTransfer
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201": { $ref: "#/components/responses/Posted" }
+        "200": { $ref: "#/components/responses/Replayed" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Cursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` of the previous page.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per logical operation. Up to 255 visible ASCII characters.
+      schema: { type: string, maxLength: 255 }
+      example: order-8841:capture
+  responses:
+    Posted:
+      description: The transfer was recorded.
+      headers:
+        Location: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Transfer" }
+    Replayed:
+      description: The key had been used with this same request. This is the transfer recorded then.
+      headers:
+        Idempotent-Replayed: { schema: { type: string, enum: ["true"] } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Transfer" }
+    Problem:
+      description: The request was not carried out.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: integer, format: int64, description: Minor units. }
+        currency: { type: string, example: USD }
+    CreateAccount:
+      type: object
+      required: [name, kind, currency]
+      properties:
+        name: { type: string, maxLength: 120 }
+        kind:
+          type: string
+          enum: [customer, system]
+          description: |
+            `customer` accounts can never be overdrawn. `system` accounts
+            stand for the world outside the ledger and may go negative.
+        currency: { type: string, example: USD }
+    Account:
+      type: object
+      required: [id, name, kind, balance, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [customer, system] }
+        balance: { $ref: "#/components/schemas/Money" }
+        created_at: { type: string, format: date-time }
+    CreateTransfer:
+      type: object
+      required: [source_account_id, destination_account_id, amount, currency]
+      properties:
+        source_account_id: { type: string, format: uuid }
+        destination_account_id: { type: string, format: uuid }
+        amount: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, example: USD }
+        reference: { type: string, maxLength: 200 }
+    CreateSettlement:
+      type: object
+      required: [source_account_id, amount, currency, splits]
+      properties:
+        source_account_id: { type: string, format: uuid }
+        amount: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, example: USD }
+        reference: { type: string, maxLength: 200 }
+        splits:
+          type: array
+          minItems: 1
+          maxItems: 31
+          items:
+            type: object
+            required: [account_id, weight]
+            properties:
+              account_id: { type: string, format: uuid }
+              weight:
+                type: integer
+                minimum: 1
+                description: Relative share. 97 and 3 pay out 97% and 3%.
+    Entry:
+      type: object
+      required: [seq, transfer_id, account_id, direction, amount, balance_after, created_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        transfer_id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        direction: { type: string, enum: [debit, credit] }
+        amount: { $ref: "#/components/schemas/Money" }
+        balance_after: { $ref: "#/components/schemas/Money" }
+        created_at: { type: string, format: date-time }
+    Transfer:
+      type: object
+      required: [id, kind, reference, reverses, currency, entries, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [transfer, settlement, reversal] }
+        reference: { type: string }
+        reverses: { type: [string, "null"], format: uuid }
+        currency: { type: string }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/Entry" }
+        created_at: { type: string, format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum:
+            - invalid_body
+            - invalid_request
+            - invalid_id
+            - invalid_query
+            - unsupported_currency
+            - unauthorized
+            - not_found
+            - method_not_allowed
+            - account_not_found
+            - transfer_not_found
+            - insufficient_funds
+            - currency_mismatch
+            - idempotency_key_reused
+            - already_reversed
+            - not_reversible
+            - body_too_large
+            - timeout
+            - internal_error
+        detail: { type: string }
+        request_id: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, reason]
+            properties:
+              field: { type: string }
+              reason: { type: string }
