@@ -1,0 +1,9 @@
+.git
+.github
+.dev
+bin
+deploy
+*.md
+*.out
+.env
+.env.*

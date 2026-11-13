@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: settle
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: settle
+  # Only the API port. The admin port is reached by pod IP, by the kubelet
+  # and by Prometheus, and is deliberately absent from the Service.
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

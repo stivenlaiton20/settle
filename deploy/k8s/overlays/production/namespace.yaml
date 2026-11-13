@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: settle
+  labels:
+    # The pods already meet the restricted profile. Enforcing it here means
+    # a future change that weakens them is rejected at apply time.
+    pod-security.kubernetes.io/enforce: restricted

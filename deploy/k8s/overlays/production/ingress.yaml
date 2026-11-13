@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: settle
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [settle.example.com]
+      secretName: settle-tls
+  rules:
+    - host: settle.example.com
+      http:
+        paths:
+          # Only the versioned API is routed. The documentation page and
+          # anything else the service may grow stay unreachable from outside.
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: settle
+                port:
+                  name: http

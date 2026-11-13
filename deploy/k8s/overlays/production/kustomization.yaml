@@ -1,0 +1,25 @@
+# Production. This overlay contains no credentials. It expects a Secret named
+# settle-secrets to exist in the namespace, created by whatever manages
+# secrets for the cluster, with three keys:
+#
+#   database-url            role with read and write access to the tables
+#   migrator-database-url   role that owns the schema and may alter it
+#   api-keys                bearer tokens, separated by commas
+#
+# The CI pipeline pins the image to the commit it built:
+#
+#   kustomize edit set image settle=ghcr.io/stivenlaiton20/settle:<sha>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: settle
+
+resources:
+  - namespace.yaml
+  - ingress.yaml
+  - ../../base
+
+images:
+  - name: settle
+    newName: ghcr.io/stivenlaiton20/settle
+    newTag: latest

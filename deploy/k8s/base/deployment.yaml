@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: settle
+spec:
+  # No replica count: the HorizontalPodAutoscaler owns it. Setting one here
+  # would reset the autoscaler's decision on every apply.
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Never drop below the current capacity during a rollout.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: settle
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: settle
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: settle
+      automountServiceAccountToken: false
+      # Longer than SETTLE_DRAIN_DELAY + SETTLE_SHUTDOWN_GRACE, so the service
+      # finishes its own shutdown before the kubelet sends SIGKILL.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: settle
+      initContainers:
+        # Migrations run before the new version serves anything. Every pod
+        # of a rollout runs this; an advisory lock in the migrator lets one
+        # apply the changes while the rest wait and find nothing to do.
+        #
+        # It reads its own database URL so that the role allowed to alter
+        # the schema is never present in the serving container.
+        - name: migrate
+          image: settle
+          args: ["migrate"]
+          env:
+            - name: SETTLE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: settle-secrets
+                  key: migrator-database-url
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: settle
+          image: settle
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: admin
+              containerPort: 9090
+          envFrom:
+            - configMapRef:
+                name: settle-config
+          env:
+            - name: SETTLE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: settle-secrets
+                  key: database-url
+            - name: SETTLE_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: settle-secrets
+                  key: api-keys
+          # Startup gets its own, more patient probe so that a slow first
+          # connection is not mistaken for a hung process.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            periodSeconds: 5
+            failureThreshold: 2
+          # Liveness does not check the database on purpose. See
+          # internal/httpapi/admin.go.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            # A memory limit and no CPU limit: running out of memory should
+            # be fatal and visible, whereas a CPU limit only throttles the
+            # service at the moment it is busiest.
+            limits:
+              memory: 256Mi
+          securityContext: *container-security

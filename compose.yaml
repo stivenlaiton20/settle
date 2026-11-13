@@ -1,0 +1,45 @@
+# The service with its database, for a machine that has Docker.
+#
+#   docker compose up --build
+#
+# The credentials below are for local use only. Nothing here is a secret.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: settle
+      POSTGRES_PASSWORD: settle
+      POSTGRES_DB: settle
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U settle -d settle"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["migrate"]
+    environment: &settle-env
+      SETTLE_DATABASE_URL: postgres://settle:settle@postgres:5432/settle?sslmode=disable
+      SETTLE_API_KEYS: dev-key
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  settle:
+    build: .
+    environment:
+      <<: *settle-env
+      SETTLE_DOCS: "true"
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

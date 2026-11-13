@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: settle
+spec:
+  # A node drain may take pods one at a time but must leave one serving.
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: settle

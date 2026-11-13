@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+
+# Selectors are written out in each manifest rather than injected here. A
+# Deployment selector is immutable, so it should be visible where it is
+# defined and never change because a label was added to this list.
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: settle
+    includeTemplates: true
+
+# Non-secret settings. Kustomize appends a hash of the contents to the name,
+# so changing a value creates a new ConfigMap and rolls the pods; a setting
+# can never change underneath pods that are already running.
+configMapGenerator:
+  - name: settle-config
+    literals:
+      - SETTLE_HTTP_ADDR=:8080
+      - SETTLE_ADMIN_ADDR=:9090
+      - SETTLE_REQUEST_TIMEOUT=10s
+      - SETTLE_DRAIN_DELAY=5s
+      - SETTLE_SHUTDOWN_GRACE=20s
+      - SETTLE_DATABASE_MAX_CONNS=10
+      - SETTLE_LOG_LEVEL=info

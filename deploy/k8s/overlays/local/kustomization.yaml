@@ -1,0 +1,49 @@
+# A complete, disposable environment for a local cluster such as kind or
+# minikube: the service plus a single-node PostgreSQL.
+#
+#   docker build -t settle:dev .
+#   kind load docker-image settle:dev
+#   kubectl apply -k deploy/k8s/overlays/local
+#   kubectl -n settle-local port-forward svc/settle 8080:80
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: settle-local
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - ../../base
+
+images:
+  - name: settle
+    newName: settle
+    newTag: dev
+
+# Development credentials, committed on purpose. The production overlay has
+# no generator: its Secret is created outside the repository.
+secretGenerator:
+  - name: settle-secrets
+    literals:
+      - database-url=postgres://settle:settle@postgres:5432/settle?sslmode=disable
+      - migrator-database-url=postgres://settle:settle@postgres:5432/settle?sslmode=disable
+      - api-keys=dev-key
+
+configMapGenerator:
+  - name: settle-config
+    behavior: merge
+    literals:
+      - SETTLE_DOCS=true
+
+patches:
+  # Not every local cluster enforces network policies, and the ones that do
+  # would block kubectl port-forward. The policy is a production concern.
+  - target:
+      kind: NetworkPolicy
+      name: settle
+    patch: |
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: settle
